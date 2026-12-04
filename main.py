@@ -1,77 +1,75 @@
 #!/usr/bin/env python3
-"""Copy entry.png into $MAKEFUN_OUTPUT_DIR and verify it byte-for-byte.
+# Entry point for the news-image-20261203 v2 front page.
+#
+# The page itself is drawn ahead of time by draw_frontpage.py and stored
+# next to this file as entry.png. All this program does at run time is
+# place that image where the grader looks for it and prove the placed
+# copy is byte-identical to the stored one. It reads no clock, opens no
+# network connection and uses no randomness, so two runs agree exactly.
 
-Reads no clock, uses no network and no randomness. Exits non-zero if
-the copy's sha256 does not match the source.
-"""
-
-import hashlib
 import os
 import shutil
 import sys
+from hashlib import sha256
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-SRC = HERE / "entry.png"
+HERE = Path(__file__).parent
+SOURCE = HERE / "entry.png"
 
-CHUNK_SIZE = 65536
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+SIZE_LIMIT = 1_048_576
+BLOCK = 1 << 16
 
 
-def digest_file(path):
-    """Hex sha256 digest of a file's bytes, read in fixed-size chunks."""
-    hasher = hashlib.sha256()
-    with path.open("rb") as handle:
+def hash_path(path):
+    digest = sha256()
+    with open(path, "rb") as stream:
         while True:
-            chunk = handle.read(CHUNK_SIZE)
-            if not chunk:
+            block = stream.read(BLOCK)
+            if not block:
                 break
-            hasher.update(chunk)
-    return hasher.hexdigest()
+            digest.update(block)
+    return digest.hexdigest()
 
 
-def copy_entry(out_dir):
-    """Copy entry.png into out_dir, creating it first; return the dest path."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    dest = out_dir / "entry.png"
-    shutil.copyfile(SRC, dest)
-    return dest
-
-
-def verify_copy(dest):
-    """Compare sha256 of source and copy; return (ok, src_hash, dst_hash)."""
-    src_hash = digest_file(SRC)
-    dst_hash = digest_file(dest)
-    return src_hash == dst_hash, src_hash, dst_hash
-
-
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-MAX_BYTES = 1048576
+def place_entry(destination_dir):
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    target = destination_dir / "entry.png"
+    shutil.copyfile(SOURCE, target)
+    return target
 
 
 def check_source():
-    """The entry must be a whole PNG of at most 1 MiB; refuse otherwise."""
-    data = SRC.read_bytes()
-    if len(data) > MAX_BYTES:
-        print("TOO BIG: entry.png is %d bytes" % len(data), file=sys.stderr)
+    blob = SOURCE.read_bytes()
+    if len(blob) > SIZE_LIMIT:
+        print("entry.png is %d bytes, over the 1 MiB limit" % len(blob),
+              file=sys.stderr)
         return False
-    if not data.startswith(PNG_MAGIC):
-        print("NOT A PNG: entry.png has wrong magic bytes", file=sys.stderr)
+    if blob[:8] != PNG_SIGNATURE:
+        print("entry.png is not a PNG file", file=sys.stderr)
         return False
     return True
 
 
-def main():
+def run():
     if not check_source():
         return 1
     out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    dest = copy_entry(out_dir)
-    ok, src_hash, dst_hash = verify_copy(dest)
-    if not ok:
-        print("MISMATCH: %s != %s" % (src_hash, dst_hash), file=sys.stderr)
+    placed = place_entry(out_dir)
+    source_hash = hash_path(SOURCE)
+    placed_hash = hash_path(placed)
+    if placed.stat().st_size != SOURCE.stat().st_size:
+        print("copy size mismatch: %d != %d"
+              % (placed.stat().st_size, SOURCE.stat().st_size),
+              file=sys.stderr)
         return 1
-    print("OK: entry.png copied to %s (sha256 %s)" % (dest, dst_hash))
+    if source_hash != placed_hash:
+        print("copy mismatch: %s != %s" % (source_hash, placed_hash),
+              file=sys.stderr)
+        return 1
+    print("placed entry.png at %s (sha256 %s)" % (placed, placed_hash))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())
